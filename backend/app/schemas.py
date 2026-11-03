@@ -114,6 +114,8 @@ class GenerateSessionRequest(BaseModel):
 
 class GenerateSessionResponse(BaseModel):
     session_id: str
+    history_id: Optional[str] = None
+    original_filename: Optional[str] = None
     file_id: Optional[str] = None
     topic: str
     mode: str
@@ -148,3 +150,27 @@ class QuizResultResponse(BaseModel):
     xp_earned: int
     details: List[QuestionReviewDetail]
     message: str
+
+
+# ── History Schemas ─────────────────────────────────────────────────
+
+class HistoryItemResponse(BaseModel):
+    history_id: str
+    session_id: str
+    user_id: str
+    original_filename: str
+    topic: str
+    mode: str = "both"
+    summary: StudySummary
+    quiz: List[QuizQuestion]
+    created_at: str
+    file_id: Optional[str] = None
+
+class HistoryListResponse(BaseModel):
+    history: List[HistoryItemResponse]
+    total: int
+    message: str = "History retrieved successfully"
+
+class HistoryDeleteResponse(BaseModel):
+    history_id: str
+    message: str = "History record deleted successfully"

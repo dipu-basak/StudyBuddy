@@ -48,20 +48,23 @@ class LocalJsonMongoCollection:
         with open(self.db_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, default=str)
 
+    def _matches(self, doc: dict, query: dict) -> bool:
+        for k, v in query.items():
+            if k == "$or" and isinstance(v, list):
+                if not any(self._matches(doc, sub_q) for sub_q in v):
+                    return False
+            elif k == "_id":
+                if str(doc.get("_id")) != str(v):
+                    return False
+            elif doc.get(k) != v:
+                return False
+        return True
+
     async def find_one(self, query: dict) -> Optional[dict]:
         async with self._lock:
             data = self._read_data()
             for doc in data:
-                match = True
-                for k, v in query.items():
-                    if k == "_id":
-                        if str(doc.get("_id")) != str(v):
-                            match = False
-                            break
-                    elif doc.get(k) != v:
-                        match = False
-                        break
-                if match:
+                if self._matches(doc, query):
                     return doc.copy()
             return None
 
@@ -71,16 +74,7 @@ class LocalJsonMongoCollection:
             data = self._read_data()
             results = []
             for doc in data:
-                match = True
-                for k, v in query.items():
-                    if k == "_id":
-                        if str(doc.get("_id")) != str(v):
-                            match = False
-                            break
-                    elif doc.get(k) != v:
-                        match = False
-                        break
-                if match:
+                if self._matches(doc, query):
                     results.append(doc.copy())
             return results
 
@@ -100,21 +94,49 @@ class LocalJsonMongoCollection:
                     self.inserted_id = inserted_id
             return InsertResult(new_doc["_id"])
 
+    async def delete_one(self, query: dict) -> Any:
+        async with self._lock:
+            data = self._read_data()
+            idx_to_del = -1
+            for i, doc in enumerate(data):
+                if self._matches(doc, query):
+                    idx_to_del = i
+                    break
+            deleted_count = 0
+            if idx_to_del >= 0:
+                data.pop(idx_to_del)
+                self._write_data(data)
+                deleted_count = 1
+            
+            class DeleteResult:
+                def __init__(self, count):
+                    self.deleted_count = count
+            return DeleteResult(deleted_count)
+
+    async def delete_many(self, query: dict) -> Any:
+        async with self._lock:
+            data = self._read_data()
+            new_data = []
+            deleted_count = 0
+            for doc in data:
+                if self._matches(doc, query):
+                    deleted_count += 1
+                else:
+                    new_data.append(doc)
+            if deleted_count > 0:
+                self._write_data(new_data)
+            
+            class DeleteResult:
+                def __init__(self, count):
+                    self.deleted_count = count
+            return DeleteResult(deleted_count)
+
     async def count_documents(self, query: dict) -> int:
         async with self._lock:
             data = self._read_data()
             count = 0
             for doc in data:
-                match = True
-                for k, v in query.items():
-                    if k == "_id":
-                        if str(doc.get("_id")) != str(v):
-                            match = False
-                            break
-                    elif doc.get(k) != v:
-                        match = False
-                        break
-                if match:
+                if self._matches(doc, query):
                     count += 1
             return count
 
@@ -122,16 +144,7 @@ class LocalJsonMongoCollection:
         async with self._lock:
             data = self._read_data()
             for doc in data:
-                match = True
-                for k, v in query.items():
-                    if k == "_id":
-                        if str(doc.get("_id")) != str(v):
-                            match = False
-                            break
-                    elif doc.get(k) != v:
-                        match = False
-                        break
-                if match:
+                if self._matches(doc, query):
                     if "$set" in update:
                         for uk, uv in update["$set"].items():
                             doc[uk] = uv
@@ -174,7 +187,9 @@ async def init_database():
 
         sessions_collection = db["sessions"]
         await sessions_collection.create_index("session_id", unique=True)
+        await sessions_collection.create_index("history_id")
         await sessions_collection.create_index("user_id")
+        await sessions_collection.create_index([("user_id", 1), ("created_at", -1)])
         
         using_mock_db = False
         logger.info(f"Connected to live MongoDB at {settings.MONGODB_URL} (db: {settings.MONGODB_DB_NAME})")
